@@ -7,13 +7,12 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
-
-    env:
-      ANDROID_HOME: /usr/local/lib/android/sdk
-      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
     steps:
       - name: Checkout
@@ -26,34 +25,233 @@ jobs:
           java-version: '17'
 
       - name: Set up Android SDK
-        shell: bash
-        run: |
-          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)
-
-          if [ -z "$SDKMANAGER" ]; then
-            echo "SDK Manager not found"
-            exit 1
-          fi
-
-          yes | "$SDKMANAGER" --licenses
-
-          "$SDKMANAGER" --install \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
+        uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
 
-      - name: Build Android APK
+      - name: Create Android Project
+        shell: bash
         run: |
-          chmod +x gradlew
-          ./gradlew --no-daemon assembleDebug
+          mkdir -p app/src/main/java/com/vedansh/security
+          mkdir -p app/src/main/res/values
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+
+          rootProject.name = 'VedanshSecurity'
+          include ':app'
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.7.3' apply false
+          }
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.vedansh.security'
+              compileSdk 35
+
+              defaultConfig {
+                  applicationId 'com.vedansh.security'
+                  minSdk 23
+                  targetSdk 35
+                  versionCode 1
+                  versionName '1.0'
+              }
+          }
+
+          dependencies {
+              implementation 'androidx.appcompat:appcompat:1.7.0'
+              implementation 'androidx.biometric:biometric:1.1.0'
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
+
+              <application
+                  android:allowBackup="false"
+                  android:label="Vedansh Security"
+                  android:theme="@style/AppTheme">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/res/values/styles.xml <<'EOF'
+          <resources>
+              <style name="AppTheme" parent="Theme.AppCompat.Light.NoActionBar">
+                  <item name="android:windowLightStatusBar">true</item>
+                  <item name="android:statusBarColor">#FFFFFF</item>
+                  <item name="android:navigationBarColor">#FFFFFF</item>
+                  <item name="android:windowLightNavigationBar">true</item>
+              </style>
+          </resources>
+          EOF
+
+          cat > app/src/main/java/com/vedansh/security/MainActivity.java <<'EOF'
+          package com.vedansh.security;
+
+          import android.os.Bundle;
+          import android.graphics.Color;
+          import android.view.Gravity;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+          import androidx.appcompat.app.AppCompatActivity;
+          import androidx.biometric.BiometricPrompt;
+          import androidx.biometric.BiometricManager;
+          import androidx.core.content.ContextCompat;
+          import java.util.Calendar;
+
+          public class MainActivity extends AppCompatActivity {
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  getWindow().setStatusBarColor(Color.WHITE);
+                  getWindow().setNavigationBarColor(Color.WHITE);
+
+                  getWindow().getDecorView().setSystemUiVisibility(
+                      android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR |
+                      android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+                  );
+
+                  LinearLayout layout = new LinearLayout(this);
+                  layout.setOrientation(LinearLayout.VERTICAL);
+                  layout.setGravity(Gravity.CENTER);
+                  layout.setPadding(30, 30, 30, 30);
+                  layout.setBackgroundColor(Color.WHITE);
+                  setContentView(layout);
+
+                  int day = Calendar.getInstance().get(Calendar.DAY_OF_WEEK);
+
+                  if (day != Calendar.WEDNESDAY &&
+                      day != Calendar.SATURDAY) {
+                      return;
+                  }
+
+                  TextView title = new TextView(this);
+                  title.setText("Welcome Vedansh Pandey");
+                  title.setTextSize(25);
+                  title.setTextColor(Color.BLACK);
+                  title.setGravity(Gravity.CENTER);
+
+                  TextView subtitle = new TextView(this);
+                  subtitle.setText(
+                      "Please unlock the phone with YOUR fingerprint."
+                  );
+                  subtitle.setTextSize(17);
+                  subtitle.setTextColor(Color.BLACK);
+                  subtitle.setGravity(Gravity.CENTER);
+                  subtitle.setPadding(0, 25, 0, 0);
+
+                  layout.addView(title);
+                  layout.addView(subtitle);
+
+                  authenticate(subtitle);
+              }
+
+              private void authenticate(TextView message) {
+
+                  int status = BiometricManager.from(this)
+                      .canAuthenticate(
+                          BiometricManager.Authenticators.BIOMETRIC_STRONG
+                      );
+
+                  if (status != BiometricManager.BIOMETRIC_SUCCESS) {
+                      message.setText(
+                          "A supported fingerprint is not available."
+                      );
+                      return;
+                  }
+
+                  BiometricPrompt prompt = new BiometricPrompt(
+                      this,
+                      ContextCompat.getMainExecutor(this),
+                      new BiometricPrompt.AuthenticationCallback() {
+
+                          @Override
+                          public void onAuthenticationSucceeded(
+                              BiometricPrompt.AuthenticationResult result) {
+                              super.onAuthenticationSucceeded(result);
+                              message.setText("Fingerprint verified.");
+                          }
+
+                          @Override
+                          public void onAuthenticationFailed() {
+                              super.onAuthenticationFailed();
+                              message.setText(
+                                  "Fingerprint not recognised. Try again."
+                              );
+                          }
+                      }
+                  );
+
+                  BiometricPrompt.PromptInfo info =
+                      new BiometricPrompt.PromptInfo.Builder()
+                          .setTitle("Vedansh Security")
+                          .setSubtitle(
+                              "Please unlock the phone with YOUR fingerprint."
+                          )
+                          .setNegativeButtonText("Cancel")
+                          .setAllowedAuthenticators(
+                              BiometricManager.Authenticators.BIOMETRIC_STRONG
+                          )
+                          .build();
+
+                  prompt.authenticate(info);
+              }
+          }
+          EOF
+
+      - name: Build APK
+        run: gradle assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Vedansh-Security-APK
-          path: app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           
